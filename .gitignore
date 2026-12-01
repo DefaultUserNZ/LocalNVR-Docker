@@ -1,0 +1,10 @@
+# Personal settings, passwords, certificates and exports never belong in the repo
+data/
+exports/
+config.json
+config.json.tmp
+*.pem
+*.log
+__pycache__/
+*.pyc
+.DS_Store

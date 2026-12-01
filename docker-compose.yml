@@ -1,0 +1,20 @@
+# docker compose up -d --build     then open https://<this-host>:8765
+# Synology: Container Manager > Project > Create, and paste this file.
+services:
+  localnvr:
+    build: .
+    image: localnvr:latest
+    container_name: localnvr
+    restart: unless-stopped
+    ports:
+      - "8765:8765"
+    environment:
+      - PUID=1000            # Synology: run `id` over SSH and use your uid/gid
+      - PGID=1000
+      - TZ=Pacific/Auckland  # change to your time zone (used for recording times)
+    volumes:
+      - ./data:/data         # devices and passwords (config.json), HTTPS certificate
+      - ./exports:/exports   # exported recordings
+    # ONVIF "Discover" uses multicast, which doesn't cross Docker's bridge
+    # network. To use it, delete `ports:` above and uncomment this line:
+    # network_mode: host

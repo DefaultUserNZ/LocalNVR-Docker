@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LocalNVR</title>
+<script>try{var t=localStorage.getItem('localnvr.theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;}catch(e){}</script>
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand"><img src="logo.png" alt="" width="26" height="26">LocalNVR</div>
+  <nav>
+    <button data-view="live" class="active">Live</button>
+    <button data-view="playback">Playback &amp; Export</button>
+    <button data-view="devices">Devices</button>
+  </nav>
+  <div id="banner" class="banner hidden"></div>
+  <div class="theme-switch" role="group" aria-label="Theme">
+    <button data-theme-set="auto" title="Follow system appearance">Auto</button>
+    <button data-theme-set="light" title="Light theme">☀︎ Light</button>
+    <button data-theme-set="dark" title="Dark theme">☾ Dark</button>
+  </div>
+</header>
+
+<!-- ============ LIVE ============ -->
+<section id="view-live" class="view active">
+  <aside class="sidebar">
+    <div class="side-head">
+      <span>Cameras</span>
+      <button id="fill-all" class="small" title="Put every channel into the tiles, in order">Fill all</button>
+    </div>
+    <div id="live-tree" class="tree"></div>
+    <p class="hint">Click a channel to put it in the selected tile, or drag it onto any tile. Drag tiles to swap them. Double-click a tile for full-quality single view.</p>
+  </aside>
+  <main class="live-main">
+    <div class="toolbar">
+      <label>Layout
+        <select id="layout">
+          <option value="1">1</option><option value="4">4</option><option value="6">6</option>
+          <option value="8">8</option><option value="9">9</option><option value="13">13</option>
+          <option value="16">16</option><option value="25">25</option><option value="36">36</option>
+        </select>
+      </label>
+      <div class="pager">
+        <button id="page-prev" class="small">◀</button>
+        <span id="page-label">Page 1 / 1</span>
+        <button id="page-next" class="small">▶</button>
+      </div>
+      <label>Cycle pages
+        <select id="tour">
+          <option value="0">Off</option><option value="10">10 s</option><option value="20">20 s</option>
+          <option value="30">30 s</option><option value="60">60 s</option>
+        </select>
+      </label>
+      <button id="clear-page" class="small">Clear page</button>
+      <button id="go-full" class="small">Full screen</button>
+    </div>
+    <div id="grid" class="grid"></div>
+  </main>
+</section>
+
+<!-- ============ PLAYBACK ============ -->
+<section id="view-playback" class="view">
+  <aside class="sidebar">
+    <div class="side-head"><span>Find recordings</span></div>
+    <div class="form">
+      <label>NVR <select id="pb-dev"></select></label>
+      <label>Date <input type="date" id="pb-date"></label>
+      <div class="label">Channels <span class="muted">(up to 4 together)</span></div>
+      <div id="pb-chans" class="chanlist"></div>
+      <button id="pb-search" class="primary">Search</button>
+    </div>
+    <div class="side-head"><span>Export</span></div>
+    <div class="form">
+      <label>Format
+        <select id="ex-format">
+          <option value="mp4">MP4 (plays in QuickTime, VLC, Photos)</option>
+          <option value="raw">Raw H.264/H.265 stream (VLC)</option>
+        </select>
+      </label>
+      <button id="ex-files">Export ticked files</button>
+      <div class="label">Or a time range <span class="muted">(shift-drag on the timeline)</span></div>
+      <div class="row2">
+        <input type="time" id="ex-from" step="1">
+        <input type="time" id="ex-to" step="1">
+      </div>
+      <button id="ex-range">Export range (ticked channels)</button>
+      <button id="ex-open" class="link">Exported files</button>
+    </div>
+    <div id="jobs" class="jobs"></div>
+  </aside>
+  <main class="pb-main">
+    <div id="pb-grid" class="grid pb-grid"></div>
+    <div class="pb-controls">
+      <button id="pb-back" title="Back 30 s">⏪ 30s</button>
+      <button id="pb-play" class="primary">▶ Play</button>
+      <button id="pb-fwd" title="Forward 30 s">30s ⏩</button>
+      <label>Speed
+        <select id="pb-speed">
+          <option>0.5</option><option selected>1</option><option>2</option><option>4</option>
+          <option>8</option><option>16</option>
+        </select>
+      </label>
+      <span id="pb-clock" class="clock">--:--:--</span>
+      <span class="spacer"></span>
+      <button id="zoom-out" class="small">−</button>
+      <span id="zoom-label" class="muted">24 h</span>
+      <button id="zoom-in" class="small">+</button>
+    </div>
+    <canvas id="timeline" class="timeline"></canvas>
+    <div class="legend">
+      <span><i class="sw ev-R"></i>Continuous</span><span><i class="sw ev-M"></i>Motion</span>
+      <span><i class="sw ev-A"></i>Alarm</span><span><i class="sw ev-H"></i>Manual</span>
+      <span class="sw-sel"><i class="sw sel"></i>Export selection</span>
+      <span class="muted">Click the timeline to play from that moment. Scroll to zoom, drag to pan.</span>
+    </div>
+    <div class="files-wrap">
+      <table id="files">
+        <thead><tr><th><input type="checkbox" id="files-all"></th><th>Channel</th><th>Start</th><th>End</th><th>Length</th><th>Type</th><th>Size</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </main>
+</section>
+
+<!-- ============ DEVICES ============ -->
+<section id="view-devices" class="view">
+  <main class="dev-main">
+    <div class="dev-cols">
+      <div>
+        <h2>Devices</h2>
+        <div id="dev-list"></div>
+        <div class="row-btns">
+          <button id="dev-add" class="primary">Add device</button>
+          <button id="dev-discover">Find ONVIF cameras on network</button>
+        </div>
+        <div id="discover-results"></div>
+      </div>
+      <form id="dev-form" class="card hidden" autocomplete="off">
+        <h2 id="dev-form-title">Add device</h2>
+        <input type="hidden" name="id">
+        <label>Type
+          <select name="type">
+            <option value="xm">XMEye NVR / DVR (live + recordings)</option>
+            <option value="onvif">ONVIF camera or NVR (live)</option>
+            <option value="rtsp">Network cameras: RTSP or MJPEG URLs (live)</option>
+          </select>
+        </label>
+        <label>Name <input name="name" required></label>
+        <label>Group / site <input name="group" placeholder="e.g. Home, Office"></label>
+        <div class="row2 only-xm only-onvif">
+          <label>IP address <input name="host"></label>
+          <label>Port <input name="port" type="number"></label>
+        </div>
+        <div class="row2">
+          <label>Username <input name="user" autocomplete="off"></label>
+          <label>Password <input name="password" type="password" autocomplete="new-password"></label>
+        </div>
+        <label class="inline"><input type="checkbox" name="clear_password"> Blank password</label>
+        <div class="row2 only-xm">
+          <label>Live video via
+            <select name="live">
+              <option value="dvrip">NVR protocol (port 34567)</option>
+              <option value="rtsp">RTSP (port 554)</option>
+            </select>
+          </label>
+          <label>RTSP port <input name="rtsp_port" type="number" placeholder="554"></label>
+        </div>
+        <label class="only-rtsp">Cameras, one per line: <code>Name | URL | low-res URL (optional)</code>. Works with <code>rtsp://</code> and MJPEG <code>http://</code> streams; pasted ffmpeg options like <code>-rtsp_transport tcp -i</code> are ignored.
+          <textarea name="rtsp_lines" rows="7" placeholder="Front door | rtsp://192.168.1.50:554/stream1&#10;Garage | http://192.168.1.51:81/stream"></textarea>
+        </label>
+        <div class="row-btns">
+          <button type="submit" class="primary">Save &amp; connect</button>
+          <button type="button" id="dev-cancel">Cancel</button>
+        </div>
+        <div id="dev-msg" class="msg"></div>
+      </form>
+    </div>
+  </main>
+</section>
+
+<div id="toast" class="toast hidden"></div>
+<script src="player.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

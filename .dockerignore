@@ -1,0 +1,5 @@
+*
+!app/
+!docker-entrypoint.sh
+!healthcheck.py
+app/__pycache__/
