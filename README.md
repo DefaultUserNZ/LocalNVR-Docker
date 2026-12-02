@@ -11,6 +11,8 @@ cloud account, and nothing leaves your network.
 This is the Linux / Docker edition of
 [LocalNVR for macOS](https://github.com/DefaultUserNZ/LocalNVR).
 
+<p align="center"><img src="docs/screenshot.png" width="900" alt="LocalNVR live view in a browser with four cameras in the 4-tile layout (example images)"></p>
+
 ## Quick start: one command
 
 You need Docker. Each command below builds the image straight from this
@@ -88,6 +90,19 @@ name `localnvr` in the commands above with that name and skip `docker build`.
 - Video is decoded in your browser (WebCodecs, hardware accelerated), so the
   container does very little work. You don't need ffmpeg or a GPU, and a
   low-power NAS runs it fine.
+
+## Screenshots
+
+**Playback & Export:** search a day's recordings on up to four channels,
+scrub the event timeline, and export a time range to MP4, then download it
+from the browser.
+
+<p align="center"><img src="docs/playback.png" width="900" alt="LocalNVR Playback and Export view with four channels, the event timeline and the recordings list (example images)"></p>
+
+**Devices:** add XMEye NVRs, ONVIF cameras (with network discovery) and
+RTSP / MJPEG cameras.
+
+<p align="center"><img src="docs/devices.png" width="900" alt="LocalNVR Devices view with a device list and the Edit device form"></p>
 
 ## Settings
 
@@ -170,3 +185,9 @@ authorised to access.
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+The example camera images in `docs/screenshot.png` and `docs/playback.png` are frames from
+"Fox (security camera footage)" by Mike's Birds, from
+[Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Fox_(security_camera_footage)_(27965679324).jpg),
+licensed [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/).
+They are cropped and overlaid with "Example image" text.
