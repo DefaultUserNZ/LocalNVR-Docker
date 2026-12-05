@@ -1,6 +1,7 @@
 """Minimal RTSP client (RTP over TCP, Basic/Digest auth) producing H.264 / H.265
 access units. Pure Python, no external tools."""
 import base64
+import errno
 import hashlib
 import os
 import re
@@ -13,6 +14,26 @@ from urllib.parse import urlsplit, unquote
 
 class RTSPError(Exception):
     pass
+
+
+_OFFLINE = {getattr(errno, n) for n in ('EHOSTDOWN', 'EHOSTUNREACH', 'ENETUNREACH', 'ENETDOWN') if hasattr(errno, n)}
+
+
+def net_error_text(e):
+    """Plain-language text for a network error, for the person watching, not
+    for a log. Returns None for errors that aren't about reaching a camera."""
+    reason = getattr(e, 'reason', None)  # urllib.error.URLError wraps the real error
+    if isinstance(reason, BaseException):
+        e = reason
+    if isinstance(e, (socket.timeout, TimeoutError)):
+        return "Camera didn't answer in time. Check it's switched on and on the same network"
+    if isinstance(e, ConnectionRefusedError):
+        return 'Camera refused the connection. Check the IP address and port on the Devices tab'
+    if isinstance(e, socket.gaierror):
+        return 'Camera address not found. Check the address on the Devices tab'
+    if isinstance(e, OSError) and e.errno in _OFFLINE:
+        return 'Camera is offline or unreachable. Check its power and network connection'
+    return None
 
 
 class RTSPClient:
@@ -119,7 +140,7 @@ class RTSPClient:
         try:
             self.sock = socket.create_connection((self.host, self.port), self.timeout)
         except OSError as e:
-            raise RTSPError('Camera not reachable (%s)' % (e.strerror or e))
+            raise RTSPError(net_error_text(e) or 'Camera not reachable (%s)' % (e.strerror or e))
         self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.f = self.sock.makefile('rb', buffering=256 * 1024)
         code, h, body = self.request('DESCRIBE', self.url, 'Accept: application/sdp\r\n')

@@ -115,54 +115,94 @@ function renderTree() {
 
 function stopLive() { liveTiles.forEach((t) => t.player && t.player.close()); liveTiles = []; $('#grid').innerHTML = ''; }
 
-function renderLive() {
+// A re-render keeps every tile whose camera and quality haven't changed, moving
+// it to its new cell if needed, and connects only the tiles that are new. So
+// swapping two tiles, filling one, toggling HD or changing layout leaves the
+// other streams playing instead of reconnecting the whole wall.
+// restart: true reconnects everything (after a device's settings changed).
+function renderLive({ restart = false } = {}) {
   if (!$('#view-live').classList.contains('active')) return;
-  stopLive();
+  if (restart) stopLive();
   const def = layoutDef(+live.layout);
   const grid = $('#grid');
   grid.style.gridTemplateColumns = `repeat(${def.size}, minmax(0,1fr))`;
   grid.style.gridTemplateRows = `repeat(${def.size}, minmax(0,1fr))`;
   live.page = Math.min(live.page, usedPages());
-  def.cells.forEach((cell, i) => {
-    const t = makeTile(live.page * def.cells.length + i, cell, i);
-    grid.append(t.el); liveTiles.push(t);
-  });
   if (selectedCell >= def.cells.length) selectedCell = 0;
-  liveTiles.forEach((t, i) => t.el.classList.toggle('sel', i === selectedCell));
+  const pool = new Map(); // stream key -> tiles that can be reused
+  for (const t of liveTiles) if (t.key) { if (!pool.has(t.key)) pool.set(t.key, []); pool.get(t.key).push(t); }
+  const next = def.cells.map((cell, i) => {
+    const idx = live.page * def.cells.length + i;
+    const slot = validSlot(live.slots[idx]);
+    const hd = !!slot && (+live.layout === 1 || !!slot.hd);
+    const key = slot ? `${slot.dev}:${slot.ch}:${hd ? 'main' : 'sub'}` : null;
+    const reused = key && pool.has(key) ? pool.get(key).shift() : null;
+    const t = reused || makeTile(slot, hd, key);
+    if (reused) t.slot = slot;
+    placeTile(t, idx, cell, i);
+    return t;
+  });
+  for (const list of pool.values()) for (const t of list) if (t.player) t.player.close();
+  grid.replaceChildren(...next.map((t) => t.el));
+  liveTiles = next;
   $('#layout').value = live.layout;
   $('#tour').value = live.tour;
   $('#page-label').textContent = `Page ${live.page + 1} / ${Math.max(usedPages(), live.page + 1)}`;
   renderTree(); saveLive();
 }
 
-function makeTile(idx, cell, cellIndex) {
-  const slot = validSlot(live.slots[idx]);
-  const tile = { idx, slot, player: null };
-  const canvas = el('canvas');
-  const status = el('div', { class: 'status' });
-  const e = el('div', { class: 'tile', draggable: slot ? 'true' : 'false' });
-  e.style.gridColumn = `${cell[0] + 1} / span ${cell[2]}`;
-  e.style.gridRow = `${cell[1] + 1} / span ${cell[3]}`;
+function selectCell(i) {
+  selectedCell = i;
+  liveTiles.forEach((t, j) => t.el.classList.toggle('sel', j === i));
+}
+
+function placeTile(t, idx, cell, cellIndex) {
+  t.idx = idx; t.cellIndex = cellIndex;
+  t.el.style.gridColumn = `${cell[0] + 1} / span ${cell[2]}`;
+  t.el.style.gridRow = `${cell[1] + 1} / span ${cell[3]}`;
+  t.el.classList.toggle('sel', cellIndex === selectedCell);
+  if (t.slot) {
+    const d = devById(t.slot.dev);
+    t.labelEl.textContent = `${d.name} · ${chanName(d, t.slot.ch)}${t.hd ? ' · HD' : ''}`;
+    // In the 1-tile layout the stream is always full quality, so HD can't be switched off.
+    t.hdBtn.disabled = +live.layout === 1;
+  }
+}
+
+function makeTile(slot, hd, key) {
+  const tile = { slot, hd, key, idx: 0, cellIndex: 0, player: null };
+  const e = el('div', { class: 'tile', tabindex: '0', draggable: slot ? 'true' : 'false' });
   tile.el = e;
-  e.addEventListener('click', () => { selectedCell = cellIndex; liveTiles.forEach((t, i) => t.el.classList.toggle('sel', i === cellIndex)); });
-  e.addEventListener('dblclick', () => slot && openFull(slot));
-  e.addEventListener('dragstart', (ev) => ev.dataTransfer.setData('text/plain', JSON.stringify({ from: idx })));
+  e.addEventListener('click', () => selectCell(tile.cellIndex));
+  e.addEventListener('focus', () => selectCell(tile.cellIndex));
+  e.addEventListener('dblclick', (ev) => { if (tile.slot && !ev.target.closest('.tools')) openFull(tile); });
+  e.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target === e && tile.slot) openFull(tile); });
+  e.addEventListener('dragstart', (ev) => ev.dataTransfer.setData('text/plain', JSON.stringify({ from: tile.idx })));
   e.addEventListener('dragover', (ev) => { ev.preventDefault(); e.classList.add('drop'); });
   e.addEventListener('dragleave', () => e.classList.remove('drop'));
   e.addEventListener('drop', (ev) => {
     ev.preventDefault(); e.classList.remove('drop');
     let d; try { d = JSON.parse(ev.dataTransfer.getData('text/plain')); } catch (x) { return; }
-    if (d.from !== undefined) { const a = live.slots[d.from] || null; live.slots[d.from] = live.slots[idx] || null; live.slots[idx] = a; renderLive(); }
-    else if (d.dev) assignCell(cellIndex, d, false);
+    if (d.from !== undefined) {
+      const a = live.slots[d.from] || null; live.slots[d.from] = live.slots[tile.idx] || null; live.slots[tile.idx] = a;
+      selectedCell = tile.cellIndex; renderLive();
+    } else if (d.dev) assignCell(tile.cellIndex, d, false);
   });
   if (!slot) { e.append(el('div', { class: 'empty' }, '+')); return tile; }
-  const d = devById(slot.dev);
-  const hd = +live.layout === 1 || slot.hd;
-  e.append(canvas, status, el('div', { class: 'label' }, `${d.name} · ${chanName(d, slot.ch)}${hd ? ' · HD' : ''}`),
+  const canvas = el('canvas');
+  const status = el('div', { class: 'status' });
+  const name = () => { const d = devById(tile.slot.dev); return `${d.name} ${chanName(d, tile.slot.ch)}`; };
+  tile.labelEl = el('div', { class: 'label' });
+  tile.hdBtn = el('button', {
+    class: hd ? 'on' : '', 'aria-pressed': hd ? 'true' : 'false',
+    title: hd ? 'Showing full quality. Click for the lighter stream' : 'Show full quality',
+    onclick: (ev) => { ev.stopPropagation(); live.slots[tile.idx] = { ...tile.slot, hd: !hd }; renderLive(); },
+  }, 'HD');
+  e.append(canvas, status, tile.labelEl,
     el('div', { class: 'tools' },
-      el('button', { title: 'Toggle full-quality stream', onclick: (ev) => { ev.stopPropagation(); slot.hd = !slot.hd; live.slots[idx] = slot; renderLive(); } }, 'HD'),
-      el('button', { title: 'Save a snapshot', onclick: (ev) => { ev.stopPropagation(); tile.player.snapshot(`${d.name} ${chanName(d, slot.ch)} ${new Date().toISOString().slice(0, 19)}`); } }, '📷'),
-      el('button', { title: 'Remove from tile', onclick: (ev) => { ev.stopPropagation(); live.slots[idx] = null; renderLive(); } }, '✕')));
+      tile.hdBtn,
+      el('button', { title: 'Save a snapshot', 'aria-label': 'Save a snapshot', onclick: (ev) => { ev.stopPropagation(); tile.player.snapshot(`${name()} ${new Date().toISOString().slice(0, 19)}`); } }, '📷'),
+      el('button', { title: 'Remove from tile', 'aria-label': 'Remove from tile', onclick: (ev) => { ev.stopPropagation(); live.slots[tile.idx] = null; renderLive(); } }, '✕')));
   tile.player = new Player(canvas, {
     onStatus: (t, err) => { status.textContent = t; status.classList.toggle('err', !!err); },
   });
@@ -202,19 +242,49 @@ function setupTour() {
   }, live.tour * 1000);
 }
 
-function openFull(slot) {
-  closeFull();
-  const d = devById(slot.dev);
+// Full-quality single view. It grows out of the tile it was opened from and
+// shrinks back into it on close; with reduced motion it fades instead.
+const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+function openFull(tile) {
+  closeFull({ instant: true });
+  const slot = tile.slot; const d = devById(slot.dev);
   const canvas = el('canvas'); const status = el('div', { class: 'status' });
-  const wrap = el('div', { class: 'overlay-full' }, el('div', { class: 'tile' }, canvas, status,
-    el('div', { class: 'label' }, `${d.name} · ${chanName(d, slot.ch)} · HD — double-click or Esc to close`)));
+  const closeBtn = el('button', { class: 'full-close', title: 'Close (Esc)', onclick: () => closeFull() }, '✕ Close');
+  const title = `${d.name} · ${chanName(d, slot.ch)} · HD`;
+  const wrap = el('div', { class: 'overlay-full', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+    el('div', { class: 'tile' }, canvas, status, el('div', { class: 'label' }, title), closeBtn));
   const p = new Player(canvas, { onStatus: (t, err) => { status.textContent = t; status.classList.toggle('err', !!err); } });
   p.connect(`/ws/live?dev=${encodeURIComponent(slot.dev)}&ch=${slot.ch}&q=main`);
-  wrap.addEventListener('dblclick', closeFull);
+  wrap.addEventListener('dblclick', (ev) => { if (!closeBtn.contains(ev.target)) closeFull(); });
   document.body.append(wrap);
-  fullView = { wrap, p };
+  // Show the tile's current picture straight away while the HD stream connects.
+  const src = tile.el.querySelector('canvas');
+  if (src && src.width) { canvas.width = src.width; canvas.height = src.height; canvas.getContext('2d').drawImage(src, 0, 0); }
+  const from = tile.el.getBoundingClientRect(), to = wrap.getBoundingClientRect();
+  const anim = reduceMotion()
+    ? wrap.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease-out', fill: 'both' })
+    : wrap.animate([
+      { transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})` },
+      { transform: 'none' },
+    ], { duration: 320, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1)', fill: 'both' });
+  fullView = { wrap, p, anim, source: tile.el };
+  closeBtn.focus({ preventScroll: true });
 }
-function closeFull() { if (fullView) { fullView.p.close(); fullView.wrap.remove(); fullView = null; } }
+function closeFull({ instant = false } = {}) {
+  if (!fullView) return;
+  const fv = fullView; fullView = null;
+  fv.p.close(); // the last frame stays on the canvas while it shrinks away
+  const done = () => { fv.wrap.remove(); if (fv.source.isConnected) fv.source.focus({ preventScroll: true }); };
+  if (instant) { fv.anim.cancel(); done(); return; }
+  fv.wrap.style.pointerEvents = 'none';
+  if (fv.source.isConnected) {
+    // Play the opening backwards from wherever it is now, so closing mid-open just turns around.
+    fv.anim.onfinish = done; fv.anim.reverse();
+  } else {
+    fv.anim.cancel();
+    fv.wrap.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: 'ease-in', fill: 'both' }).onfinish = done;
+  }
+}
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeFull(); });
 
 // ================================================================== PLAYBACK
@@ -498,7 +568,7 @@ function renderDevList() {
 }
 async function probe(id, msgEl) {
   msgEl.className = 'msg'; msgEl.textContent = 'Connecting…';
-  try { const r = await api(`/api/devices/${id}/probe`, { method: 'POST', body: {} }); msgEl.className = 'msg ok'; msgEl.textContent = r.message; await loadDevices(); renderLive(); }
+  try { const r = await api(`/api/devices/${id}/probe`, { method: 'POST', body: {} }); msgEl.className = 'msg ok'; msgEl.textContent = r.message; await loadDevices(); renderLive({ restart: true }); }
   catch (e) { msgEl.className = 'msg err'; msgEl.textContent = e.message; }
 }
 function setTypeVisibility() {

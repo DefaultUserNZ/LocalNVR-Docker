@@ -34,6 +34,12 @@ import rtsp  # noqa: E402
 import onvif  # noqa: E402
 from codecs_util import TrackState, MP4Writer, split_annexb  # noqa: E402
 
+
+def error_text(e):
+    """What to show people for an error: plain language for network problems,
+    otherwise the error's own message."""
+    return rtsp.net_error_text(e) or str(e) or e.__class__.__name__
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, 'static')
 VERSION = '1.1.1'
@@ -156,7 +162,7 @@ def mjpeg_source(url, user, password, stop):
     except urllib.error.HTTPError as e:
         raise RuntimeError('Camera refused stream (HTTP %s)' % e.code)
     except (urllib.error.URLError, OSError) as e:
-        raise RuntimeError('Camera not reachable (%s)' % getattr(e, 'reason', e))
+        raise RuntimeError(rtsp.net_error_text(e) or 'Camera not reachable (%s)' % getattr(e, 'reason', e))
     buf = bytearray()
     try:
         while not stop():
@@ -232,8 +238,11 @@ class LiveStream:
         with self.lock:
             self.subs.add(sub)
             if self.config_msg:
+                # Already streaming: the picture settings are all a new viewer
+                # needs. Sending the 'Live' status too would print it over the video.
                 sub.put_ctrl(self.config_msg)
-            sub.put_ctrl({'type': 'status', 'text': self.status})
+            else:
+                sub.put_ctrl({'type': 'status', 'text': self.status})
 
     def remove(self, sub):
         with self.lock:
@@ -280,8 +289,9 @@ class LiveStream:
                         for s in list(self.subs):
                             s.put_frame(key, t, sample)
             except Exception as e:  # noqa: BLE001
-                self.status = str(e) or e.__class__.__name__
-                low = self.status.lower()
+                raw = str(e) or e.__class__.__name__
+                self.status = error_text(e)
+                low = raw.lower()
                 if 'locked' in low:
                     # retrying while locked keeps the lock going
                     self.status = 'NVR account locked after wrong passwords. Wait ~30 min (or reboot the NVR), then enter the correct password on the Devices tab'
@@ -392,7 +402,7 @@ class Playback:
             except Exception as e:  # noqa: BLE001
                 if self.closed:
                     return
-                self.ws.send_json({'type': 'status', 'text': 'Playback error: %s' % e, 'error': True})
+                self.ws.send_json({'type': 'status', 'text': rtsp.net_error_text(e) or 'Playback error: %s' % e, 'error': True})
                 traceback.print_exc()
                 self._wait_seek(gen)
                 continue
@@ -579,7 +589,7 @@ class ExportJob:
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
             self.state = 'cancelled' if self.cancelled else 'error'
-            self.error = str(e)
+            self.error = error_text(e)
 
 
 # ---------------------------------------------------------------- websocket
@@ -726,7 +736,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._static(u.path)
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
-            return self._err(str(e) or e.__class__.__name__, 500)
+            return self._err(error_text(e), 500)
 
     def do_POST(self):
         if not self._host_ok() or not self._csrf_ok():
@@ -759,7 +769,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._err('Not found', 404)
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
-            return self._err(str(e) or e.__class__.__name__, 500)
+            return self._err(error_text(e), 500)
 
     def do_DELETE(self):
         if not self._host_ok() or not self._csrf_ok():
@@ -829,7 +839,7 @@ class Handler(BaseHTTPRequestHandler):
                             cli.close()
                     ok += 1
                 except Exception as e:  # noqa: BLE001
-                    errs.append('%s: %s' % (c.get('name'), e))
+                    errs.append('%s: %s' % (c.get('name'), error_text(e)))
             msg = '%d of %d cameras connected' % (ok, len(chans)) + ('. ' + '; '.join(errs) if errs else '')
             if not ok:
                 return self._err(msg)

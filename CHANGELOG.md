@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+Live view fixes from LocalNVR for macOS.
+- Streams keep playing when you change the layout, swap tiles or edit devices,
+  instead of reconnecting every tile.
+- Clearer connection errors, such as "Camera didn't answer in time", instead of
+  raw network error text. Error badges are grey with a red dot.
+- Full view opens from the tile you double-clicked, has a Close button, and
+  returns focus to the tile when it closes. Esc closes it at any point.
+- Tiles can be selected with the keyboard (Tab, then Enter for full view), and
+  the HD button shows whether it is on.
+- Fixed "Live" being drawn over the video when a running stream is added to a tile.
+
 ## 1.1.1-docker — 2026-12-01
 Linux / Docker edition, based on LocalNVR 1.1.1 for macOS.
 - Runs on any Docker host: Docker Desktop, Linux servers, Synology and other NAS boxes.

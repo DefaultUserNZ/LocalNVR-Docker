@@ -81,13 +81,22 @@ nav button.active { background: var(--panel2); border-color: var(--line); }
 .tile canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .tile .label { position: absolute; left: 6px; top: 4px; font-size: 12px; text-shadow: 0 1px 2px #000; pointer-events: none; }
 .tile .status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #8b95a3; font-size: 12px; text-align: center; padding: 10px; pointer-events: none; }
-.tile .status.err { color: #f87171; }
+/* Errors stay readable without shouting over the cameras that are working */
+.tile .status.err { color: #c3cad5; gap: 8px; }
+.tile .status.err::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: #ef4444; }
+.tile:focus { outline-color: var(--accent); }
+/* Tile buttons: on hover, and always on the selected or keyboard-focused tile */
 .tile .tools { position: absolute; right: 4px; top: 3px; display: none; gap: 3px; }
-.tile:hover .tools { display: flex; }
+.tile:hover .tools, .tile.sel .tools, .tile:focus-within .tools { display: flex; }
 .tile .tools button { padding: 1px 6px; font-size: 11px; background: rgba(0,0,0,.6); color: #fff; border-color: rgba(255,255,255,.2); }
+.tile .tools button.on { background: var(--accent2); border-color: var(--accent); }
+.tile .tools button:disabled { opacity: .55; cursor: default; }
 .tile .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--empty); font-size: 22px; }
-.overlay-full { position: fixed; inset: 0; z-index: 50; background: #000; display: flex; }
+.overlay-full { position: fixed; inset: 0; z-index: 50; background: #000; display: flex; transform-origin: 0 0; }
 .overlay-full .tile { flex: 1; }
+.overlay-full .full-close { position: absolute; top: 10px; right: 10px; z-index: 2; background: rgba(0,0,0,.55); color: #fff;
+  border-color: rgba(255,255,255,.25); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+.overlay-full .full-close:hover { background: rgba(0,0,0,.75); border-color: rgba(255,255,255,.4); }
 
 .form { display: flex; flex-direction: column; gap: 8px; padding: 4px 12px 10px; }
 .form label, .card label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); }
