@@ -55,6 +55,8 @@ class RTSPClient:
         self.send_lock = threading.Lock()
         self.codec = None
         self.sprops = []
+        self.audio = None          # {'codec', 'rate', 'channels', 'config'} if the camera sends audio
+        self.audio_control = None
         self.keepalive_every = 25
         self._stop = threading.Event()
 
@@ -151,12 +153,15 @@ class RTSPClient:
         base = h.get('content-base') or h.get('content-location') or self.url
         sdp = body.decode(errors='replace')
         control = self._parse_sdp(sdp)
-        if control.startswith('rtsp://'):
-            track = control
-        elif control in ('', '*'):
-            track = base
-        else:
-            track = base.rstrip('/') + '/' + control
+        self._parse_audio(sdp)
+
+        def track_url(control):
+            if control.startswith('rtsp://'):
+                return control
+            if control in ('', '*'):
+                return base
+            return base.rstrip('/') + '/' + control
+        track = track_url(control)
         code, h, _ = self.request('SETUP', track, 'Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n')
         if code != 200:
             raise RTSPError('Camera refused stream (SETUP %s)' % code)
@@ -165,6 +170,15 @@ class RTSPClient:
         m = re.search(r'timeout=(\d+)', sess)
         if m:
             self.keepalive_every = max(5, int(m.group(1)) // 2)
+        if self.audio:
+            # Sound is optional: if the camera won't send it, carry on with video only.
+            try:
+                code, _h, _ = self.request('SETUP', track_url(self.audio_control),
+                                           'Transport: RTP/AVP/TCP;unicast;interleaved=2-3\r\n')
+            except RTSPError:
+                code = 0
+            if code != 200:
+                self.audio = None
         code, h, _ = self.request('PLAY', base, 'Range: npt=0.000-\r\n')
         if code != 200:
             raise RTSPError('Camera refused stream (PLAY %s)' % code)
@@ -205,6 +219,71 @@ class RTSPClient:
         cm = re.search(r'a=control:\s*(\S+)', video)
         return cm.group(1) if cm else ''
 
+    def _parse_audio(self, sdp):
+        """Find an audio track we can play: G.711 (PCMU/PCMA), L16 or AAC."""
+        for block in re.split(r'(?m)^m=', sdp)[1:]:
+            if not block.startswith('audio'):
+                continue
+            pts = block.split('\n', 1)[0].split()[3:]
+            if not pts:
+                continue
+            pt = pts[0]
+            rm = re.search(r'a=rtpmap:%s\s+([A-Za-z0-9\-_.]+)/(\d+)(?:/(\d+))?' % re.escape(pt), block)
+            if rm:
+                enc, rate, chans = rm.group(1).upper(), int(rm.group(2)), int(rm.group(3) or 1)
+            elif pt in ('0', '8'):  # static payload types need no rtpmap
+                enc, rate, chans = ('PCMU' if pt == '0' else 'PCMA'), 8000, 1
+            else:
+                continue
+            info = {'rate': rate, 'channels': chans}
+            if enc in ('PCMU', 'PCMA', 'L16'):
+                info['codec'] = enc.lower()
+            elif enc == 'MPEG4-GENERIC':
+                fm = re.search(r'a=fmtp:%s\s+(.*)' % re.escape(pt), block)
+                params = {}
+                if fm:
+                    params = {k.strip().lower(): v.strip() for k, _, v in
+                              (p.partition('=') for p in fm.group(1).split(';')) if k.strip()}
+                if params.get('mode', '').lower() != 'aac-hbr' or not params.get('config'):
+                    continue
+                info.update(codec='aac', config=params['config'].lower(),
+                            sizelength=int(params.get('sizelength', 13)),
+                            indexlength=int(params.get('indexlength', 3)))
+            else:
+                continue
+            cm = re.search(r'a=control:\s*(\S+)', block)
+            if not cm:  # can't set up a second track without its own control URL
+                return
+            self.audio = info
+            self.audio_control = cm.group(1)
+            return
+
+    def _audio_frames(self, payload):
+        """RTP audio payload -> list of frames for the browser."""
+        a = self.audio
+        if a['codec'] != 'aac':
+            return [payload]
+        # RFC 3640 AAC-hbr: 16-bit AU-headers-length (in bits), AU headers, then the AUs.
+        if len(payload) < 2:
+            return []
+        hbits = struct.unpack('>H', payload[:2])[0]
+        hbytes = (hbits + 7) // 8
+        per = a['sizelength'] + a['indexlength']
+        if not per:
+            return []
+        bits = int.from_bytes(payload[2:2 + hbytes], 'big') if hbytes else 0
+        sizes = []
+        for i in range(hbits // per):
+            h = (bits >> (hbytes * 8 - (i + 1) * per)) & ((1 << per) - 1)
+            sizes.append(h >> a['indexlength'])
+        out, off = [], 2 + hbytes
+        for n in sizes:
+            if n <= 0 or off + n > len(payload):
+                break
+            out.append(payload[off:off + n])
+            off += n
+        return out
+
     def close(self):
         self._stop.set()
         try:
@@ -219,7 +298,8 @@ class RTSPClient:
 
     # ---------- media ----------
     def access_units(self):
-        """Yield (list_of_nals, rtp_time_seconds)."""
+        """Yield (list_of_nals, rtp_time_seconds) for video, and
+        (None, list_of_audio_frames) for audio when the camera sends it."""
         cur_ts = None
         nals = []
         fu = None
@@ -238,6 +318,16 @@ class RTSPClient:
                 raise RTSPError('Stream ended')
             ch, ln = hdr[0], struct.unpack('>H', hdr[1:3])[0]
             pkt = f.read(ln)
+            if ch == 2 and self.audio and len(pkt) >= 12:
+                b0 = pkt[0]
+                off = 12 + 4 * (b0 & 0x0F)
+                if b0 & 0x10 and len(pkt) >= off + 4:
+                    off += 4 + 4 * struct.unpack('>H', pkt[off + 2:off + 4])[0]
+                end = len(pkt) - (pkt[-1] if b0 & 0x20 else 0)
+                frames = self._audio_frames(pkt[off:end]) if end > off else []
+                if frames:
+                    yield None, frames
+                continue
             if ch != 0 or len(pkt) < 12:
                 continue
             b0, b1, seq, ts = struct.unpack('>BBHI', pkt[:8])

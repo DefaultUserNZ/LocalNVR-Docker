@@ -232,7 +232,21 @@ $('#layout').addEventListener('change', (e) => {
 $('#page-prev').addEventListener('click', () => { if (live.page > 0) { live.page--; renderLive(); } });
 $('#page-next').addEventListener('click', () => { if (live.page < usedPages()) { live.page++; renderLive(); } });
 $('#clear-page').addEventListener('click', () => { const s = live.page * perPage(); for (let i = s; i < s + perPage(); i++) live.slots[i] = null; renderLive(); });
-$('#go-full').addEventListener('click', () => document.documentElement.requestFullscreen && document.documentElement.requestFullscreen());
+// Full screen toggles: in full screen the button reads "Exit full screen", so
+// there is always a way back to a normal, resizable window.
+const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement;
+$('#go-full').addEventListener('click', () => {
+  const de = document.documentElement;
+  if (fsElement()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+  else (de.requestFullscreen || de.webkitRequestFullscreen).call(de);
+});
+function syncFullButton() {
+  const on = !!fsElement(); const b = $('#go-full');
+  b.textContent = on ? 'Exit full screen' : 'Full screen';
+  b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
+}
+document.addEventListener('fullscreenchange', syncFullButton);
+document.addEventListener('webkitfullscreenchange', syncFullButton);
 $('#tour').addEventListener('change', (e) => { live.tour = +e.target.value; saveLive(); setupTour(); });
 function setupTour() {
   clearInterval(tourTimer);
@@ -250,12 +264,27 @@ function openFull(tile) {
   const slot = tile.slot; const d = devById(slot.dev);
   const canvas = el('canvas'); const status = el('div', { class: 'status' });
   const closeBtn = el('button', { class: 'full-close', title: 'Close (Esc)', onclick: () => closeFull() }, '✕ Close');
+  // Sound: only in full view. The button appears once the camera turns out to send sound.
+  unlockAudio(); // we're inside the click / key press that opened the view, so the browser allows it
+  const soundBtn = el('button', { class: 'full-sound hidden', onclick: () => { if (fullView) setSound(!fullView.p.muted); } });
+  const setSound = (muted) => {
+    if (!fullView) return;
+    unlockAudio(); fullView.p.setMuted(muted); localStorage.setItem('nvr.muted', muted ? '1' : '0');
+    soundBtn.textContent = muted ? '🔇 Sound off' : '🔊 Sound on';
+    soundBtn.title = (muted ? 'Turn sound on' : 'Turn sound off') + ' (M)';
+    soundBtn.setAttribute('aria-pressed', String(!muted)); soundBtn.classList.toggle('on', !muted);
+  };
   const title = `${d.name} · ${chanName(d, slot.ch)} · HD`;
   const wrap = el('div', { class: 'overlay-full', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
-    el('div', { class: 'tile' }, canvas, status, el('div', { class: 'label' }, title), closeBtn));
-  const p = new Player(canvas, { onStatus: (t, err) => { status.textContent = t; status.classList.toggle('err', !!err); } });
-  p.connect(`/ws/live?dev=${encodeURIComponent(slot.dev)}&ch=${slot.ch}&q=main`);
-  wrap.addEventListener('dblclick', (ev) => { if (!closeBtn.contains(ev.target)) closeFull(); });
+    el('div', { class: 'tile' }, canvas, status, el('div', { class: 'label' }, title),
+      el('div', { class: 'full-tools' }, soundBtn, closeBtn)));
+  const p = new Player(canvas, {
+    onStatus: (t, err) => { status.textContent = t; status.classList.toggle('err', !!err); },
+    onAudio: (fmt) => { soundBtn.classList.toggle('hidden', !fmt); },
+  });
+  p.setMuted(localStorage.getItem('nvr.muted') === '1');
+  p.connect(`/ws/live?dev=${encodeURIComponent(slot.dev)}&ch=${slot.ch}&q=main&audio=1`);
+  wrap.addEventListener('dblclick', (ev) => { if (!ev.target.closest('.full-tools')) closeFull(); });
   document.body.append(wrap);
   // Show the tile's current picture straight away while the HD stream connects.
   const src = tile.el.querySelector('canvas');
@@ -267,7 +296,8 @@ function openFull(tile) {
       { transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})` },
       { transform: 'none' },
     ], { duration: 320, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1)', fill: 'both' });
-  fullView = { wrap, p, anim, source: tile.el };
+  fullView = { wrap, p, anim, source: tile.el, setSound };
+  setSound(p.muted);
   closeBtn.focus({ preventScroll: true });
 }
 function closeFull({ instant = false } = {}) {
@@ -285,7 +315,10 @@ function closeFull({ instant = false } = {}) {
     fv.wrap.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: 'ease-in', fill: 'both' }).onfinish = done;
   }
 }
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeFull(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeFull();
+  else if (fullView && (e.key === 'm' || e.key === 'M') && !e.metaKey && !e.ctrlKey && !e.altKey) fullView.setSound(!fullView.p.muted);
+});
 
 // ================================================================== PLAYBACK
 const pb = { dev: null, chans: [], files: {}, tiles: [], cur: null, view: null, sel: null, playing: false, paused: false, day0: null };

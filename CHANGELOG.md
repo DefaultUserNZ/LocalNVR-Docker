@@ -1,7 +1,12 @@
 # Changelog
 
 ## Unreleased
-Live view fixes from LocalNVR for macOS.
+Live view fixes and sound from LocalNVR for macOS.
+- **Sound in full view.** Double-click a camera to hear it. A Sound on / Sound
+  off button (or the M key) mutes it, and the browser remembers the choice.
+  Works with XMEye NVR audio (G.711) and RTSP cameras that send G.711, L16 or
+  AAC audio. Tiles in the grid stay silent.
+- The **Full screen** button changes to **Exit full screen** while in full screen.
 - Streams keep playing when you change the layout, swap tiles or edit devices,
   instead of reconnecting every tile.
 - Clearer connection errors, such as "Camera didn't answer in time", instead of

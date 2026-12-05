@@ -105,19 +105,24 @@ def local_dt(epoch):
 # ---------------------------------------------------------------- sources
 
 def open_source(d, ch, quality, stop):
-    """Generator yielding (codec, nals, time) for a live channel."""
+    """Generator yielding (codec, nals, time) for a live channel.
+    Sound comes through as ('audio', (format, [frames]), time)."""
     t = d.get('type')
     if t == 'xm' and d.get('live', 'dvrip') == 'dvrip':
         c = xm_conn(d)
         try:
             c.connect()
             c.open_monitor(ch, 'Main' if quality == 'main' else 'Extra')
-            p = xm.XMFrameParser()
+            p = xm.XMFrameParser(audio=True)
             for chunk in c.media_chunks(idle_timeout=15):
                 if stop():
                     return
                 for fr in p.feed(chunk):
-                    yield fr['codec'], split_annexb(fr['data']), time.time()
+                    if fr.get('audio'):
+                        fmt = {'codec': fr['codec'], 'rate': fr['rate'], 'channels': fr['channels']}
+                        yield 'audio', (fmt, [fr['data']]), time.time()
+                    else:
+                        yield fr['codec'], split_annexb(fr['data']), time.time()
             raise RuntimeError('Live stream ended')
         finally:
             c.close()
@@ -139,9 +144,15 @@ def open_source(d, ch, quality, stop):
     try:
         cli.open()
         first = True
+        afmt = None
         for nals, _ts in cli.access_units():
             if stop():
                 return
+            if nals is None:  # audio
+                if afmt is None:
+                    afmt = {k: cli.audio[k] for k in ('codec', 'rate', 'channels', 'config') if k in cli.audio}
+                yield 'audio', (afmt, _ts), time.time()
+                continue
             if first:
                 nals = cli.sprops + nals
                 first = False
@@ -191,9 +202,10 @@ def mjpeg_source(url, user, password, stop):
 # ---------------------------------------------------------------- live hub
 
 class Subscriber:
-    def __init__(self):
+    def __init__(self, audio=False):
         self.q = queue.Queue(maxsize=240)
         self.need_key = True
+        self.audio = audio  # only full views ask for sound
 
     def put_ctrl(self, obj):
         try:
@@ -201,6 +213,15 @@ class Subscriber:
         except queue.Full:
             self._flush()
             self.q.put_nowait(('t', json.dumps(obj)))
+
+    def put_audio(self, t, data):
+        # Sound only once the picture is running, and never at the picture's expense.
+        if not self.audio or self.need_key or self.q.qsize() > 120:
+            return
+        try:
+            self.q.put_nowait(('b', struct.pack('>Bd', 4, t) + data))
+        except queue.Full:
+            pass
 
     def put_frame(self, key, t, data, flags=0):
         if self.need_key and not key:
@@ -229,6 +250,7 @@ class LiveStream:
         self.subs = set()
         self.lock = threading.Lock()
         self.config_msg = None
+        self.audio_msg = None
         self.status = 'Connecting…'
 
     def start(self):
@@ -241,6 +263,8 @@ class LiveStream:
                 # Already streaming: the picture settings are all a new viewer
                 # needs. Sending the 'Live' status too would print it over the video.
                 sub.put_ctrl(self.config_msg)
+                if self.audio_msg and sub.audio:
+                    sub.put_ctrl(self.audio_msg)
             else:
                 sub.put_ctrl({'type': 'status', 'text': self.status})
 
@@ -262,6 +286,19 @@ class LiveStream:
                 d = get_device(self.dev_id)
                 track, sent = None, 0
                 for codec, nals, t in open_source(d, self.ch, self.quality, lambda: not self.subs):
+                    if codec == 'audio':
+                        fmt, frames = nals
+                        msg = dict(fmt, type='audio')
+                        with self.lock:
+                            if msg != self.audio_msg:
+                                self.audio_msg = msg
+                                for s in self.subs:
+                                    if s.audio:
+                                        s.put_ctrl(msg)
+                            for s in list(self.subs):
+                                for fr in frames:
+                                    s.put_audio(t, fr)
+                        continue
                     if codec == 'jpeg':
                         if sent != -1:
                             sent = -1
@@ -302,6 +339,7 @@ class LiveStream:
                     backoff = 300
                 self.broadcast_ctrl({'type': 'status', 'text': self.status, 'error': True})
             self.config_msg = None
+            self.audio_msg = None
             for _ in range(int(backoff * 10)):
                 time.sleep(0.1)
                 if not self.subs:
@@ -314,7 +352,7 @@ class Hub:
         self.streams = {}
         self.lock = threading.Lock()
 
-    def subscribe(self, dev_id, ch, quality):
+    def subscribe(self, dev_id, ch, quality, audio=False):
         try:  # cameras with a single URL: share one connection for HD and grid views
             d = get_device(dev_id)
             if d.get('type') != 'xm':
@@ -324,7 +362,7 @@ class Hub:
         except (KeyError, IndexError):
             pass
         key = (dev_id, ch, quality)
-        sub = Subscriber()
+        sub = Subscriber(audio)
         with self.lock:
             st = self.streams.get(key)
             new = st is None
@@ -876,7 +914,8 @@ class Handler(BaseHTTPRequestHandler):
             self._ws_play(ws, q)
 
     def _ws_live(self, ws, q):
-        st, sub = HUB.subscribe(q['dev'], int(q['ch']), 'main' if q.get('q') == 'main' else 'sub')
+        st, sub = HUB.subscribe(q['dev'], int(q['ch']), 'main' if q.get('q') == 'main' else 'sub',
+                                audio=q.get('audio') == '1')
         ws.reader()
         try:
             while not ws.closed.is_set():

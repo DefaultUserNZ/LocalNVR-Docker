@@ -313,15 +313,22 @@ def codec_from_header(media, payload):
     return None
 
 
+AUDIO_BY_ID = {0x0A: 'pcmu', 0x0E: 'pcma'}
+AUDIO_RATES = {2: 8000}
+
+
 class XMFrameParser:
     """Turns the device's framed media byte stream into video frames.
 
     Each frame starts with 00 00 01 Fx:
       FC = video I-frame (16 byte header), FD = video P-frame (8),
       FA = audio (8), F9 = info (8), FE = jpeg (16).
+
+    With audio=True, audio frames are returned too, as dicts with 'audio': True.
     """
 
-    def __init__(self):
+    def __init__(self, audio=False):
+        self.audio = audio
         self.buf = bytearray()
         self.codec = None
         self.fps = 25
@@ -374,6 +381,8 @@ class XMFrameParser:
             elif kind == 0xFD:
                 self.frames_since_key += 1
                 out.append(self._frame(payload, False))
+            elif kind == 0xFA and self.audio:
+                out.append(self._audio(_m, _n, payload))
         del b[:pos]
         return [f for f in out if f is not None]
 
@@ -387,6 +396,15 @@ class XMFrameParser:
             if b[i + 3] in (0xFC, 0xFD, 0xFA, 0xF9, 0xFE):
                 return i
             i += 1
+
+    @staticmethod
+    def _audio(media, rate, payload):
+        """G.711 audio, 8 kHz mono. 0x0A (10) is mu-law (checked against a real
+        NVR); 0x0E (14) is A-law. Other formats are skipped."""
+        codec = AUDIO_BY_ID.get(media)
+        if codec is None or not payload:
+            return None
+        return {'audio': True, 'codec': codec, 'rate': AUDIO_RATES.get(rate, 8000), 'channels': 1, 'data': payload}
 
     def _frame(self, payload, key):
         if self.codec is None:
