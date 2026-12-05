@@ -68,13 +68,18 @@ git clone https://github.com/DefaultUserNZ/LocalNVR-Docker.git && cd LocalNVR-Do
 ### Prebuilt image
 
 Every push to `main` is built for amd64, arm64 and armv7 and published as
-`ghcr.io/defaultusernz/localnvr-docker:latest`. To use it, replace the image
-name `localnvr` in the commands above with that name and skip `docker build`.
+`ghcr.io/defaultusernz/localnvr-docker:latest`. Each release is also published
+under its version number, for example `ghcr.io/defaultusernz/localnvr-docker:1.2.1`.
+To use it, replace the image name `localnvr` in the commands above with that
+name and skip `docker build`.
 
 ## Features
 
 - **Live view** in 1, 4, 6, 8, 9, 13, 16, 25 or 36 tile layouts, with paging,
   page cycling, drag-and-drop tiles, full screen and double-click full quality.
+- **Sound** in the double-click full view, with a Sound on / off button (or the
+  M key). Works with XMEye NVR audio and RTSP cameras that send G.711, L16 or
+  AAC audio.
 - **Many devices at once**: several NVRs, plus any number of standalone cameras.
 - **Recordings** (XMEye / Xiongmai NVRs and DVRs): search by day and channel,
   a zoomable timeline coloured by event type, and playback at 0.5× to 16×.

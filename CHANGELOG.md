@@ -1,7 +1,7 @@
 # Changelog
 
-## Unreleased
-Live view fixes and sound from LocalNVR for macOS.
+## 1.2.1-docker — 2026-12-06
+Based on LocalNVR 1.2.1 for macOS: live view fixes and sound.
 - **Sound in full view.** Double-click a camera to hear it. A Sound on / Sound
   off button (or the M key) mutes it, and the browser remembers the choice.
   Works with XMEye NVR audio (G.711) and RTSP cameras that send G.711, L16 or
