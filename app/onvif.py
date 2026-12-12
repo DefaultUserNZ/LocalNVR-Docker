@@ -91,8 +91,10 @@ def stream_channels(host, port, user, password):
                 '<Transport xmlns="http://www.onvif.org/ver10/schema"><Protocol>RTSP</Protocol></Transport>'
                 '</StreamSetup><ProfileToken>%s</ProfileToken></GetStreamUri>' % _esc(token))
         r = _soap(media, body, user, password)
-        u = re.search(r'<[^>]*Uri>([^<]+)<', r)
+        # Match the <Uri> element itself, not the <MediaUri> around it: some
+        # cameras put a line break after <MediaUri>, which would read as an empty URI.
+        u = re.search(r'<(?:[\w.-]+:)?Uri>\s*(?:<!\[CDATA\[)?\s*([^<\]\s]+)', r)
         if u:
-            uri = u.group(1).strip().replace('&amp;', '&')
+            uri = u.group(1).replace('&amp;', '&')
             chans.append({'name': name or token, 'main': uri, 'sub': uri})
     return chans

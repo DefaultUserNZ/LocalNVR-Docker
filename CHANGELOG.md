@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.2-docker — 2026-12-12
+Based on LocalNVR 1.2.2 for macOS.
+- Fix: some ONVIF cameras were added with blank stream addresses, so their
+  tiles showed "Not an rtsp:// URL". After updating, open **Devices** and click
+  **Reconnect** on the camera.
+- A channel with no stream address now says so, and how to fix it.
+
 ## 1.2.1-docker — 2026-12-06
 Based on LocalNVR 1.2.1 for macOS: live view fixes and sound.
 - **Sound in full view.** Double-click a camera to hear it. A Sound on / Sound
